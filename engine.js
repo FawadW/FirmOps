@@ -7,22 +7,23 @@ const ROLES = {
   partner: { name: 'Billing partner', person: 'Miles Okafor', tk: 'MO' },
   trust: { name: 'Trust accountant', person: 'Lena Voss' },
   controller: { name: 'Controller', person: 'Ruth Adeyemi' },
+  admin: { name: 'Administrator', person: 'Avery Quinn' },
 };
 const ACCOUNTS = {
   1010: ['Operating cash', 'asset'], 1020: ['Trust cash (IOLTA)', 'asset'], 1200: ['Accounts receivable', 'asset'],
   1300: ['Client costs advanced', 'asset'], 2100: ['Client trust liability', 'liability'], 3000: ['Partner capital', 'equity'],
   4000: ['Fee revenue', 'revenue'], 5200: ['Client costs written off', 'expense'],
 };
-const CLIENTS = {
+const CLIENTS0 = {
   ACM: { name: 'Acme Industrial', rateCap: 65000, minNarr: 40, costCap: 25000, threshold: 500000 },
   HAL: { name: 'Halvorsen Biotech', rateCap: 80000, minNarr: 30, costCap: 50000, threshold: 1500000 },
   CAS: { name: 'Castellan Realty', rateCap: 55000, minNarr: 50, costCap: 15000, threshold: 750000 },
 };
-const MATTERS = {
-  'ACM-001': { client: 'ACM', name: 'Supplier contract dispute', words: 'litigation deposition discovery motion supplier' },
-  'ACM-002': { client: 'ACM', name: 'Employment policies', words: 'handbook hr employee' },
-  'HAL-001': { client: 'HAL', name: 'Patent licensing', words: 'license ip royalty' },
-  'CAS-001': { client: 'CAS', name: 'Retail lease portfolio', words: 'leases landlord tenant' },
+const MATTERS0 = {
+  'ACM-001': { client: 'ACM', name: 'Supplier contract dispute', words: 'litigation deposition discovery motion supplier', adverse: ['Northgate Components'], lead: 'MO' },
+  'ACM-002': { client: 'ACM', name: 'Employment policies', words: 'handbook hr employee', adverse: [], lead: 'MO' },
+  'HAL-001': { client: 'HAL', name: 'Patent licensing', words: 'license ip royalty', adverse: ['Veridane Therapeutics'], lead: 'MO' },
+  'CAS-001': { client: 'CAS', name: 'Retail lease portfolio', words: 'leases landlord tenant', adverse: [], lead: 'MO' },
 };
 const TKS = {
   DR: { name: 'Dana Reyes', title: 'Associate', rate: 47500 },
@@ -34,6 +35,7 @@ const CAN = {
   'time.log': ['timekeeper', 'billing', 'partner'], 'cost.log': ['billing', 'controller'],
   'inv.draft': ['billing'], 'line.edit': ['timekeeper', 'billing', 'partner'], 'inv.discard': ['billing', 'partner'],
   'inv.approve': ['billing', 'partner'], 'inv.post': ['billing', 'controller'], 'pay.receive': ['billing', 'controller'],
+  'intake.request': ['timekeeper', 'billing', 'partner'], 'intake.update': ['billing', 'partner'], 'intake.approve': ['partner'], 'intake.decline': ['partner'],
   'pay.trust': ['trust'], 'trust.deposit': ['trust'], 'trust.disburse': ['trust'], 'je.reverse': ['controller'],
 };
 const VIEWS = {
@@ -43,19 +45,22 @@ const VIEWS = {
   aging: ['billing', 'partner', 'controller'], trust_balances: ['billing', 'partner', 'trust', 'controller'],
   trust_rec: ['trust', 'controller'], trial_balance: ['controller'], journal: ['controller', 'trust'], audit: ['partner', 'controller'],
 };
+const DEFAULTS = { rateCap: 72500, minNarr: 30, costCap: 50000, threshold: 1000000 };
+VIEWS.home = VIEWS.clients = VIEWS.queue; VIEWS.intake = VIEWS.request = VIEWS.conflicts = ['timekeeper', 'billing', 'partner'];
+for (const t of [CAN, VIEWS]) for (const k in t) if (!t[k].includes('admin')) t[k] = [...t[k], 'admin'];
 class Rule extends Error {}
 const no = m => { throw new Rule(m); };
 const usd = c => (c < 0 ? '-' : '') + '$' + (Math.abs(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const isDate = d => typeof d === 'string' && /^\d{4}-\d\d-\d\d$/.test(d) && !isNaN(Date.parse(d)) && new Date(d + 'T00:00:00Z').toISOString().slice(0, 10) === d;
 const amt = a => (Number.isSafeInteger(a) && a > 0) ? a : no('The amount has to be more than $0.00.');
 
-const blank = () => ({ time: {}, cost: {}, inv: {}, je: [], trustTx: [], audit: [], n: { t: 0, c: 0, inv: 1040, je: 0 }, bank: { date: '2026-12-18', balance: 5930000 } });
-const clientOf = m => CLIENTS[MATTERS[m].client];
+const blank = () => ({ clients: structuredClone(CLIENTS0), matters: structuredClone(MATTERS0), intake: {}, time: {}, cost: {}, inv: {}, je: [], trustTx: [], audit: [], n: { in: 0, t: 0, c: 0, inv: 1040, je: 0 }, bank: { date: '2026-12-18', balance: 5930000 } });
+const clientOf = (s, m) => s.clients[s.matters[m].client];
 const lineAmt = l => l.id[0] === 'T' ? Math.round(l.hours * l.rate) : l.bill;
 const line = (s, id) => s.time[id] || s.cost[id];
 
-function violations(l) {
-  const g = clientOf(l.matter), v = [];
+function violations(s, l) {
+  const g = clientOf(s, l.matter), v = [];
   if (l.id[0] === 'T') {
     if (l.rate > g.rateCap) v.push({ kind: 'rate', text: `Rate ${usd(l.rate)} is over the ${usd(g.rateCap)} cap`, fix: { id: l.id, rate: g.rateCap } });
     const n = l.narrative.trim().length;
@@ -70,8 +75,8 @@ function invoice(s, n) {
   const costs = lines.filter(l => l.id[0] === 'C').reduce((a, l) => a + l.bill, 0);
   const writeoff = lines.filter(l => l.id[0] === 'C').reduce((a, l) => a + l.amount - l.bill, 0);
   const total = fees + costs, live = i.status === 'posted' || i.status === 'paid';
-  const v = lines.flatMap(l => violations(l).map(x => ({ ...x, line: l.id })));
-  return { ...i, lines, fees, costs, writeoff, total, balance: live ? total - i.paid : 0, violations: v, needsPartner: total > clientOf(i.matter).threshold };
+  const v = lines.flatMap(l => violations(s, l).map(x => ({ ...x, line: l.id })));
+  return { ...i, lines, fees, costs, writeoff, total, balance: live ? total - i.paid : 0, violations: v, needsPartner: total > clientOf(s, i.matter).threshold };
 }
 const trustBal = (s, m) => s.trustTx.reduce((a, t) => a + (!m || t.matter === m ? t.amount : 0), 0);
 const acct = (s, a) => s.je.reduce((t, j) => t + j.lines.reduce((x, l) => x + (l.a === +a ? l.dr - l.cr : 0), 0), 0);
@@ -85,12 +90,88 @@ function post(s, ev, memo, lines, ref) {
   return id;
 }
 const need = (s, n) => invoice(s, n) || no(`There is no invoice ${n}.`);
-const needM = m => MATTERS[m] ? m : no('I could not find that matter.');
+const needM = (s, m) => Object.hasOwn(s.matters, m) ? m : no('I could not find that matter.');
 
+// Conflict search is deliberately broad: it lists any shared distinctive word and leaves the call to a person.
+const GENERIC = new Set('the and of for a an inc llc llp ltd corp co company group holdings partners services international global national industries industrial solutions systems usa new'.split(' '));
+const sig = t => (String(t || '').toLowerCase().match(/[a-z0-9]+/g) || []).filter(w => w.length > 2 && !GENERIC.has(w));
+const norm = t => (String(t || '').toLowerCase().match(/[a-z0-9]+/g) || []).filter(w => !/^(the|inc|llc|llp|ltd|corp|co)$/.test(w)).join(' ');
+function conflicts(s, names, skip) {
+  const book = [];
+  for (const k in s.clients) book.push({ name: s.clients[k].name, role: 'client', where: 'Current client', code: k });
+  for (const m in s.matters) for (const x of s.matters[m].adverse || []) book.push({ name: x, role: 'adverse', where: `Adverse to ${clientOf(s, m).name} in ${m}` });
+  for (const i of Object.values(s.intake)) if (i.status === 'review' && i.id !== skip) { if (i.name) book.push({ name: i.name, role: 'client', where: `Proposed client in ${i.id}` }); for (const x of i.adverse) book.push({ name: x, role: 'adverse', where: `Adverse party in ${i.id}` }); }
+  const out = [];
+  for (const q of names) for (const b of book) {
+    if (q.own && b.code === q.own) continue;
+    const exact = norm(q.name) === norm(b.name) && norm(q.name), w = new Set(sig(b.name));
+    if (!exact && !sig(q.name).some(x => w.has(x))) continue;
+    if (q.role === 'adverse' && b.role === 'adverse') continue; // the same opponent twice is not a conflict
+    out.push({ searched: q.name, found: b.name, where: b.where, exact: !!exact });
+  }
+  return out;
+}
+const intakeNames = (s, i) => [{ name: i.client ? s.clients[i.client].name : i.name, role: 'client', own: i.client }, ...i.adverse.map(name => ({ name, role: 'adverse' }))];
+const intakeHits = (s, i) => conflicts(s, intakeNames(s, i), i.id);
+function newCode(s, name) {
+  const l = (name.toUpperCase().match(/[A-Z]/g) || []).join('').padEnd(3, 'X'), opts = [l.slice(0, 3)];
+  for (let a = 65; a < 91; a++) opts.push(l.slice(0, 2) + String.fromCharCode(a));
+  for (let a = 65; a < 91; a++) for (let b = 65; b < 91; b++) opts.push(l[0] + String.fromCharCode(a, b));
+  return opts.find(c => !s.clients[c]) || no('There are no client codes left for that name.');
+}
+// What still stands between a request and an open matter. The letter is always required; the rest is set per matter.
+const intakeNeeds = i => [!i.letter && 'a signed engagement letter', i.needCredit && i.credit !== 'passed' && (i.credit === 'failed' ? 'a passed credit check (the last one did not pass)' : 'a passed credit check')].filter(Boolean);
+const awaiting = (s, m) => s.matters[m].retainer && !s.matters[m].funded ? s.matters[m].retainer : 0;
+const isOpen = (s, m) => { const r = awaiting(s, m); if (r) no(`${m} is waiting on its ${usd(r)} retainer. It has ${usd(trustBal(s, m))} in trust so far, and opens for time and costs once the full amount is in.`); };
+const needIn = (s, id) => (Object.hasOwn(s.intake, id) && s.intake[id]) || no(`There is no intake request ${id}.`);
 const DO = {
+  'intake.request'(s, a, ev) {
+    const txt = (v, n) => String(v || '').trim().slice(0, n), name = txt(a.name, 80), matter = txt(a.matter, 100);
+    const adverse = [...new Set((Array.isArray(a.adverse) ? a.adverse : []).map(x => txt(x, 80)).filter(Boolean))].slice(0, 20);
+    if (a.client ? !Object.hasOwn(s.clients, a.client) : !name) no(a.client ? 'I could not find that client.' : 'What is the new client\'s name?');
+    if (!a.client && !/[a-z]/i.test(name)) no('The client name needs at least one letter.');
+    if (!matter) no('What is the matter called?');
+    if (!TKS[a.lead]) no('Who is the lead timekeeper?');
+    const dup = !a.client && Object.values(s.clients).find(c => norm(c.name) === norm(name)); if (dup) no(`${dup.name} is already a client. Choose it from the client list instead.`);
+    if (a.client && Object.values(s.matters).some(m => m.client === a.client && norm(m.name) === norm(matter))) no(`${s.clients[a.client].name} already has a matter called ${matter}.`);
+    const caps = { ...DEFAULTS, ...(a.caps || {}) };
+    if (!a.client) for (const k in DEFAULTS) if (!(Number.isSafeInteger(caps[k]) && caps[k] > 0)) no('Each billing guideline has to be a whole number above zero.');
+    const id = 'IN-' + (++s.n.in);
+    s.intake[id] = { id, client: a.client || null, name: a.client ? '' : name, contact: txt(a.contact, 120), matter, practice: txt(a.practice, 60), adverse, lead: a.lead, caps: { rateCap: caps.rateCap, minNarr: caps.minNarr, costCap: caps.costCap, threshold: caps.threshold }, needCredit: !!a.needCredit, credit: null, retainer: a.retainer ? amt(a.retainer) : 0, letter: null, status: 'review', date: ev.date, by: ev.role };
+    const h = intakeHits(s, s.intake[id]).length;
+    return `Submitted intake ${id}: ${matter} for ${a.client ? s.clients[a.client].name : name}. Conflict check found ${h || 'no'} possible ${h === 1 ? 'match' : 'matches'}`;
+  },
+  'intake.update'(s, a, ev) {
+    const i = needIn(s, a.id), out = [], u = {}; if (i.status !== 'review') no(`${i.id} was already ${i.status}.`);
+    const boss = () => ['partner', 'admin'].includes(ev.role) || no('Only the billing partner can change what a matter requires.'), why = String(a.note || '').trim().slice(0, 300);
+    if (a.letter) { const by = String(a.letter.by || '').trim().slice(0, 100); if (!by) no('Who signed the engagement letter?'); if (!isDate(a.letter.date) || a.letter.date > ev.date) no('The signing date has to be today or earlier.'); u.letter = { by, date: a.letter.date }; out.push(`engagement letter signed by ${by} on ${a.letter.date}`); }
+    if (a.credit) { if (!['passed', 'failed'].includes(a.credit)) no('A credit check either passed or did not pass.'); if (!i.needCredit) no(`${i.id} does not require a credit check.`); u.credit = a.credit; out.push(`credit check ${a.credit === 'passed' ? 'passed' : 'did not pass'}`); }
+    if (a.needCredit != null && !!a.needCredit !== i.needCredit) { boss(); if (!a.needCredit && !why) no('Give a reason for waiving the credit check.'); u.needCredit = !!a.needCredit; if (a.needCredit) u.credit = null; out.push(a.needCredit ? 'credit check now required' : `credit check waived: ${why}`); }
+    if (a.retainer != null && a.retainer !== i.retainer) { boss(); if (a.retainer !== 0) amt(a.retainer); else if (!why) no('Give a reason for waiving the retainer.'); u.retainer = a.retainer; out.push(a.retainer ? `retainer set to ${usd(a.retainer)}` : `retainer waived: ${why}`); }
+    if (!out.length) no('There is nothing to change.');
+    Object.assign(i, u); return `Updated intake ${i.id}: ${out.join('; ')}`;
+  },
+  'intake.approve'(s, a, ev) {
+    const i = needIn(s, a.id); if (i.status !== 'review') no(`${i.id} was already ${i.status}.`);
+    const gaps = intakeNeeds(i); if (gaps.length && !(ev.saved && !(ev.rules >= 2))) no(`${i.id} cannot open yet. It still needs ${gaps.join(' and ')}.`);
+    const h = intakeHits(s, i), note = String(a.note || '').trim().slice(0, 500);
+    if (h.length && note.length < 10) no(`The conflict check found ${h.length} possible ${h.length === 1 ? 'match' : 'matches'}. Explain why it is cleared before opening the matter.`);
+    const dup = !i.client && Object.keys(s.clients).find(k => norm(s.clients[k].name) === norm(i.name)); if (dup) no(`${s.clients[dup].name} became a client after this request. Decline it and submit one for the existing client.`);
+    if (i.client && Object.values(s.matters).some(m => m.client === i.client && norm(m.name) === norm(i.matter))) no(`${s.clients[i.client].name} already has a matter called ${i.matter}.`);
+    let k = i.client; if (!k) { k = newCode(s, i.name); s.clients[k] = { name: i.name, contact: i.contact, ...i.caps }; }
+    const n = Math.max(0, ...Object.keys(s.matters).filter(m => s.matters[m].client === k).map(m => +m.slice(4))) + 1, id = k + '-' + String(n).padStart(3, '0');
+    s.matters[id] = { client: k, name: i.matter, words: i.practice, adverse: i.adverse, lead: i.lead, practice: i.practice, opened: ev.date, retainer: i.retainer || 0, funded: !i.retainer, letter: i.letter };
+    Object.assign(i, { status: 'opened', opened: id, note, hits: h });
+    return `Opened matter ${id}: ${i.matter} for ${s.clients[k].name}` + (h.length ? `. Conflicts cleared: ${note}` : '. No conflicts found') + (i.retainer ? `. Waiting on a ${usd(i.retainer)} retainer` : '');
+  },
+  'intake.decline'(s, a) {
+    const i = needIn(s, a.id); if (i.status !== 'review') no(`${i.id} was already ${i.status}.`);
+    const note = String(a.note || '').trim().slice(0, 500); if (!note) no('Give a reason for declining.');
+    Object.assign(i, { status: 'declined', note, hits: intakeHits(s, i) }); return `Declined intake ${i.id}: ${note}`;
+  },
   'open'(s, a, ev) { post(s, ev, 'Opening balance', [[1010, 25000000, 0], [3000, 0, 25000000]]); return 'Opening balance'; },
   'time.log'(s, a, ev) {
-    needM(a.matter); if (!TKS[a.tk]) no('Which timekeeper is this for?');
+    needM(s, a.matter); isOpen(s, a.matter); if (!TKS[a.tk]) no('Which timekeeper is this for?');
     if (ROLES[ev.role].tk && ROLES[ev.role].tk !== a.tk) no('You can only log your own time.');
     if (!(a.hours > 0 && a.hours <= 24) || Math.abs(a.hours * 10 - Math.round(a.hours * 10)) > 1e-6) no('Hours must be in tenths, from 0.1 to 24.');
     if (!isDate(a.workDate)) no('That work date is not valid.');
@@ -103,7 +184,7 @@ const DO = {
     return `Logged ${id}: ${a.hours} h on ${a.matter} for ${TKS[a.tk].name}`;
   },
   'cost.log'(s, a, ev) {
-    needM(a.matter); amt(a.amount); if (!isDate(a.costDate) || a.costDate > ev.date) no('That cost date is not valid.');
+    needM(s, a.matter); isOpen(s, a.matter); amt(a.amount); if (!isDate(a.costDate) || a.costDate > ev.date) no('That cost date is not valid.');
     if (!String(a.desc || '').trim()) no('A cost needs a description.');
     const id = 'C' + (++s.n.c);
     s.cost[id] = { id, matter: a.matter, date: a.costDate, amount: a.amount, bill: a.amount, narrative: String(a.desc).trim().slice(0, 300), inv: null };
@@ -128,7 +209,7 @@ const DO = {
     return 'Edited ' + out.join('; ');
   },
   'inv.draft'(s, a, ev) {
-    needM(a.matter); if (!isDate(a.through)) no('That cutoff date is not valid.');
+    needM(s, a.matter); if (!isDate(a.through)) no('That cutoff date is not valid.');
     const open = Object.values(s.inv).find(i => i.matter === a.matter && (i.status === 'draft' || i.status === 'approved'));
     if (open) no(`${a.matter} already has invoice ${open.n} in ${open.status} status. Finish or discard that one first.`);
     const ls = [...Object.values(s.time), ...Object.values(s.cost)].filter(l => l.matter === a.matter && !l.inv && l.date <= a.through).sort((x, y) => x.id[0] === y.id[0] ? x.date.localeCompare(y.date) : x.id[0] === 'T' ? -1 : 1);
@@ -146,15 +227,15 @@ const DO = {
   'inv.approve'(s, a, ev) {
     const i = need(s, a.inv); if (i.status !== 'draft') no(`Invoice ${i.n} is ${i.status}, not draft.`);
     if (i.violations.length) no(`Invoice ${i.n} still has ${i.violations.length} guideline ${i.violations.length === 1 ? 'issue' : 'issues'} to fix.`);
-    if (i.needsPartner && ev.role !== 'partner') no(`${usd(i.total)} is over ${clientOf(i.matter).name}'s ${usd(clientOf(i.matter).threshold)} threshold, so the billing partner has to approve it.`);
+    if (i.needsPartner && !['partner', 'admin'].includes(ev.role)) no(`${usd(i.total)} is over ${clientOf(s, i.matter).name}'s ${usd(clientOf(s, i.matter).threshold)} threshold, so the billing partner has to approve it.`);
     s.inv[i.n].status = 'approved'; s.inv[i.n].approvedBy = ev.role;
     return `Approved invoice ${i.n} at ${usd(i.total)}`;
   },
   'inv.post'(s, a, ev) {
     const i = need(s, a.inv); if (i.status !== 'approved') no(i.status === 'draft' ? `Invoice ${i.n} has to be approved before it can post.` : `Invoice ${i.n} is already ${i.status}.`);
-    const id = post(s, ev, `Invoice ${i.n}, ${clientOf(i.matter).name}`, [[1200, i.total, 0], [5200, i.writeoff, 0], [4000, 0, i.fees], [1300, 0, i.costs + i.writeoff]], 'inv:' + i.n);
+    const id = post(s, ev, `Invoice ${i.n}, ${clientOf(s, i.matter).name}`, [[1200, i.total, 0], [5200, i.writeoff, 0], [4000, 0, i.fees], [1300, 0, i.costs + i.writeoff]], 'inv:' + i.n);
     Object.assign(s.inv[i.n], { status: 'posted', date: ev.date, je: id });
-    return `Posted invoice ${i.n} for ${usd(i.total)}`;
+    return `Posted invoice ${i.n} for ${usd(i.total)}` + (i.approvedBy === ev.role ? '. The same person approved and posted it' : '');
   },
   'pay.receive'(s, a, ev) {
     const i = need(s, a.inv); if (i.status !== 'posted') no(`Invoice ${i.n} is ${i.status}, so it cannot take a payment.`); amt(a.amount);
@@ -172,13 +253,14 @@ const DO = {
     return `Paid ${usd(a.amount)} on invoice ${i.n} from ${i.matter} trust`;
   },
   'trust.deposit'(s, a, ev) {
-    needM(a.matter); amt(a.amount);
+    needM(s, a.matter); amt(a.amount);
     const id = post(s, ev, `Trust deposit, ${a.matter}`, [[1020, a.amount, 0], [2100, 0, a.amount]]);
     s.trustTx.push({ je: id, date: ev.date, matter: a.matter, amount: a.amount, desc: a.memo || 'Deposit', cleared: !!(a.cleared && ev.seed) });
-    return `Deposited ${usd(a.amount)} to ${a.matter} trust`;
+    const w = awaiting(s, a.matter), full = w && trustBal(s, a.matter) >= w; if (full) s.matters[a.matter].funded = true;
+    return `Deposited ${usd(a.amount)} to ${a.matter} trust` + (full ? `. The retainer is in, so ${a.matter} is open for time and costs` : '');
   },
   'trust.disburse'(s, a, ev) {
-    needM(a.matter); amt(a.amount); if (!String(a.payee || '').trim()) no('Who is being paid?');
+    needM(s, a.matter); amt(a.amount); if (!String(a.payee || '').trim()) no('Who is being paid?');
     const b = trustBal(s, a.matter); if (a.amount > b) no(`${a.matter} only has ${usd(b)} in trust. Paying ${usd(a.amount)} would use another client's money.`);
     const id = post(s, ev, `Trust check to ${a.payee}, ${a.matter}`, [[2100, a.amount, 0], [1020, 0, a.amount]]);
     s.trustTx.push({ je: id, date: ev.date, matter: a.matter, amount: -a.amount, desc: `Check to ${a.payee}`, cleared: !!(a.cleared && ev.seed) });
@@ -195,6 +277,7 @@ const DO = {
     const id = post(s, ev, `Reversal of ${j.id}: ${String(a.reason).trim().slice(0, 200)}`, j.lines.map(l => [l.a, l.cr, l.dr]));
     s.je[s.je.length - 1].reverses = j.id; j.reversed = id;
     if (t) s.trustTx.push({ je: id, date: ev.date, matter: t.matter, amount: -t.amount, desc: `Reversal of ${j.id}`, cleared: false });
+    if (t && s.matters[t.matter].retainer && trustBal(s, t.matter) < s.matters[t.matter].retainer && ![...Object.values(s.time), ...Object.values(s.cost)].some(x => x.matter === t.matter)) s.matters[t.matter].funded = false;
     if (k === 'inv') { for (const x of s.inv[r].lines) line(s, x).inv = null; Object.assign(s.inv[r], { status: 'reversed', lines: [] }); }
     if (k === 'pay') { const amount = j.lines.find(l => l.a === 1200).cr; s.inv[r].paid -= amount; s.inv[r].status = 'posted'; }
     if (/^C\d/.test(k)) delete s.cost[k];
@@ -220,7 +303,7 @@ function attempt(s, ev) {
 function replay(events) {
   let s = SEEDED, skipped = 0;
   s = structuredClone(s);
-  for (const ev of events) { const r = attempt(s, { ...ev, seed: false }); if (r.ok) s = r.state; else skipped++; }
+  for (const ev of events) { const r = attempt(s, { ...ev, seed: false, saved: true }); if (r.ok) s = r.state; else skipped++; }
   s.skipped = skipped; return s;
 }
 
@@ -262,6 +345,7 @@ const SEED = (() => {
   t('ACM-001', 'DR', '2026-12-15', 4.4, 'Outline deposition of supplier logistics director and select exhibits');
   add('2026-12-17', 'trust', 'trust.disburse', { matter: 'HAL-001', amount: 115000, payee: 'Court reporter' });
   add('2026-12-18', 'trust', 'trust.deposit', { matter: 'ACM-002', amount: 500000, memo: 'Retainer' });
+  add('2026-12-21', 'billing', 'intake.request', { name: 'Northgate Logistics', contact: 'Sam Ortega, General Counsel', matter: 'Warehouse services agreement', practice: 'Commercial contracts', adverse: ['Pell Harbor Storage'], lead: 'MO', needCredit: true, retainer: 500000 });
   return e;
 })();
 const SEEDED = (() => { const s = blank(); for (const e of SEED) apply(s, e); return s; })();
@@ -274,14 +358,14 @@ function trialBalance(s) {
 function trustRec(s) {
   const out = s.trustTx.filter(t => !t.cleared), transit = out.filter(t => t.amount > 0), checks = out.filter(t => t.amount < 0), sum = l => l.reduce((a, t) => a + t.amount, 0);
   const bank = s.bank.balance + sum(transit) + sum(checks), book = acct(s, 1020), gl = -acct(s, 2100);
-  const matters = Object.keys(MATTERS).map(m => ({ m, bal: trustBal(s, m) })), sub = matters.reduce((a, x) => a + x.bal, 0);
+  const matters = Object.keys(s.matters).map(m => ({ m, bal: trustBal(s, m) })), sub = matters.reduce((a, x) => a + x.bal, 0);
   return { statement: s.bank, transit, checks, bank, book, gl, sub, matters, ok: bank === book && book === gl && gl === sub && matters.every(x => x.bal >= 0) };
 }
 function unbilled(s, by) {
   const g = {};
   for (const l of [...Object.values(s.time), ...Object.values(s.cost)]) {
     if (l.inv && ['posted', 'paid'].includes(s.inv[l.inv].status)) continue;
-    const k = by === 'client' ? clientOf(l.matter).name : by === 'matter' ? l.matter + ' ' + MATTERS[l.matter].name : l.tk ? TKS[l.tk].name : null;
+    const k = by === 'client' ? clientOf(s, l.matter).name : by === 'matter' ? l.matter + ' ' + s.matters[l.matter].name : l.tk ? TKS[l.tk].name : null;
     if (!k) continue; const r = g[k] = g[k] || { name: k, hours: 0, amount: 0 };
     r.hours = Math.round((r.hours + (l.hours || 0)) * 10) / 10; r.amount += lineAmt(l);
   }
@@ -289,26 +373,28 @@ function unbilled(s, by) {
 }
 const days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
 function aging(s, today) {
-  return Object.values(s.inv).filter(i => i.status === 'posted').map(i => { const v = invoice(s, i.n); return { n: i.n, client: clientOf(i.matter).name, age: Math.max(0, days(i.date, today)), balance: v.balance }; }).sort((a, b) => b.age - a.age);
+  return Object.values(s.inv).filter(i => i.status === 'posted').map(i => { const v = invoice(s, i.n); return { n: i.n, client: clientOf(s, i.matter).name, age: Math.max(0, days(i.date, today)), balance: v.balance }; }).sort((a, b) => b.age - a.age);
 }
 
 /* Turning a request (from the AI or the built-in parser) into something checked. */
 const WRITES = {
-  log_time: 'time.log', log_cost: 'cost.log', draft_invoice: 'inv.draft', edit_line: 'line.edit', fix_violations: 'line.edit', approve_invoice: 'inv.approve', discard_draft: 'inv.discard',
+  log_time: 'time.log', log_cost: 'cost.log', new_matter: 'intake.request', update_intake: 'intake.update', approve_intake: 'intake.approve', decline_intake: 'intake.decline', draft_invoice: 'inv.draft', edit_line: 'line.edit', fix_violations: 'line.edit', approve_invoice: 'inv.approve', discard_draft: 'inv.discard',
   post_invoice: 'inv.post', pay_from_trust: 'pay.trust', receive_payment: 'pay.receive', trust_deposit: 'trust.deposit', trust_disburse: 'trust.disburse', reverse_entry: 'je.reverse',
 };
 const words = t => String(t || '').toLowerCase().match(/[a-z0-9]+/g) || [];
-function findMatters(q) {
-  const id = String(q || '').toUpperCase().match(/\b(ACM|HAL|CAS)[- ]?0*(\d{1,3})\b/);
-  if (id) { const m = id[1] + '-' + id[2].padStart(3, '0'); return MATTERS[m] ? [m] : []; }
+function findMatters(s, q) {
+  const id = String(q || '').toUpperCase().match(/\b([A-Z]{3})[- ]?0*(\d{1,3})\b/);
+  if (id && Object.hasOwn(s.clients, id[1])) { const m = id[1] + '-' + id[2].padStart(3, '0'); return s.matters[m] ? [m] : []; }
   const w = new Set(words(q)); let best = 0, hit = [];
-  for (const m in MATTERS) {
-    const cl = words(clientOf(m).name).some(x => w.has(x)) ? 10 : 0;
-    const sc = cl + words(MATTERS[m].name + ' ' + MATTERS[m].words).filter(x => w.has(x)).length;
+  for (const m in s.matters) {
+    const cl = sig(clientOf(s, m).name).some(x => w.has(x)) ? 10 : 0;
+    const sc = cl + [...new Set(sig(s.matters[m].name + ' ' + (s.matters[m].words || '')))].filter(x => w.has(x)).length;
     if (sc > best) { best = sc; hit = [m]; } else if (sc && sc === best) hit.push(m);
   }
   return hit;
 }
+// Only an existing client when every distinctive word matches, so "Acme Robotics" is not mistaken for Acme Industrial.
+function findClient(s, q) { const w = sig(q); if (Object.hasOwn(s.clients, String(q || '').toUpperCase())) return String(q).toUpperCase(); if (!w.length) return null; const hit = Object.keys(s.clients).filter(k => { const n = words(s.clients[k].name); return norm(q) === norm(s.clients[k].name) || words(norm(q)).every(x => n.includes(x)); }); return hit.length === 1 ? hit[0] : null; }
 const findTk = q => { const w = words(q); return Object.keys(TKS).find(k => k.toLowerCase() === String(q || '').toLowerCase() || words(TKS[k].name).some(n => w.includes(n))); };
 const cents = v => { const n = typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(/[$,\s]/g, '')); return isFinite(n) ? Math.round(n * 100) : null; };
 const invNo = v => { const m = String(v ?? '').match(/\d+/); return m ? +m[0] : null; };
@@ -316,22 +402,41 @@ const invNo = v => { const m = String(v ?? '').match(/\d+/); return m ? +m[0] : 
 function resolve(s, role, step, today) {
   const a = step.args || {}, act = step.action, say = text => ({ kind: 'say', text });
   const pick = q => {
-    if (q == null || q === '') return { ask: Object.keys(MATTERS), text: 'Which matter is this for?' };
-    const m = findMatters(q); if (m.length === 1) return { m: m[0] };
-    return m.length ? { ask: m, text: 'That client has more than one matter. Which one?' } : { ask: Object.keys(MATTERS), text: `I could not match "${String(q).slice(0, 60)}" to a matter. Which one is it?` };
+    if (q == null || q === '') return { ask: Object.keys(s.matters), text: 'Which matter is this for?' };
+    const m = findMatters(s, q); if (m.length === 1) return { m: m[0] };
+    return m.length ? { ask: m, text: 'That client has more than one matter. Which one?' } : { ask: Object.keys(s.matters), text: `I could not match "${String(q).slice(0, 60)}" to a matter. Which one is it?` };
   };
   if (act === 'reset') return { kind: 'reset' };
   if (Object.hasOwn(VIEWS, act)) {
-    if (!VIEWS[act].includes(role)) return { kind: 'denied', roles: VIEWS[act], step };
+    if (!VIEWS[act].includes(role)) return { kind: 'denied', roles: VIEWS[act].filter(r => r !== 'admin'), step };
     if (act === 'matter') { const p = pick(a.matter); return p.m ? { kind: 'view', view: act, args: { matter: p.m } } : { kind: 'choose', text: p.text, options: p.ask, step, key: 'matter' }; }
     if (act === 'invoice') { const n = invNo(a.invoice); if (!n) return { kind: 'view', view: 'invoices', args: {} }; return s.inv[n] ? { kind: 'view', view: act, args: { invoice: n } } : say(`There is no invoice ${n}.`); }
     if (act === 'unbilled') return { kind: 'view', view: act, args: { by: ['client', 'matter'].includes(a.by) ? a.by : 'timekeeper' } };
-    if (act === 'guidelines') { const m = findMatters(a.client); return { kind: 'view', view: act, args: { client: m.length ? MATTERS[m[0]].client : null } }; }
+    if (act === 'request') { const n = invNo(a.request); return n && s.intake['IN-' + n] ? { kind: 'view', view: act, args: { request: 'IN-' + n } } : { kind: 'view', view: 'intake', args: {} }; }
+    if (act === 'conflicts') return String(a.name || '').trim() ? { kind: 'view', view: act, args: { name: String(a.name).trim().slice(0, 80) } } : say('Which name should I check?');
+    if (act === 'guidelines') { const m = findMatters(s, a.client); return { kind: 'view', view: act, args: { client: m.length ? s.matters[m[0]].client : null } }; }
     return { kind: 'view', view: act, args: {} };
   }
   const type = Object.hasOwn(WRITES, act) && WRITES[act]; if (!type) return say('I do not have an action for that yet.');
-  if (!CAN[type].includes(role)) return { kind: 'denied', roles: CAN[type], step };
+  if (!CAN[type].includes(role)) return { kind: 'denied', roles: CAN[type].filter(r => r !== 'admin'), step };
   const ev = args => ({ kind: 'propose', ev: { type, role, date: today, args } });
+  if (act === 'new_matter') {
+    const k = findClient(s, a.client), caps = { ...DEFAULTS };
+    for (const [f, t] of [['rate_cap', 'rateCap'], ['cost_cap', 'costCap'], ['approval_threshold', 'threshold']]) if (cents(a[f]) > 0) caps[t] = cents(a[f]);
+    if (Number.isInteger(+a.min_narrative) && +a.min_narrative > 0) caps.minNarr = +a.min_narrative;
+    const adverse = (Array.isArray(a.adverse) ? a.adverse : String(a.adverse || '').split(/[,;]/)).map(x => String(x).trim()).filter(Boolean);
+    return ev({ client: k, name: k ? '' : String(a.client || '').slice(0, 80), contact: String(a.contact || ''), matter: String(a.matter_name || ''), practice: String(a.practice || ''), adverse, lead: findTk(a.lead) || 'MO', caps, needCredit: a.credit_check === true, retainer: cents(a.retainer) > 0 ? cents(a.retainer) : 0 });
+  }
+  if (act === 'update_intake') {
+    const id = 'IN-' + invNo(a.request); if (!Object.hasOwn(s.intake, id)) return { kind: 'view', view: 'intake', args: {} };
+    const u = { id, note: String(a.note || '') };
+    if (a.letter_signed_by || a.letter_signed === true) { if (!a.letter_signed_by) return { kind: 'view', view: 'request', args: { request: id } }; u.letter = { by: String(a.letter_signed_by), date: isDate(a.letter_date) ? a.letter_date : today }; }
+    if (['passed', 'failed'].includes(a.credit_result)) u.credit = a.credit_result;
+    if (typeof a.credit_required === 'boolean') u.needCredit = a.credit_required;
+    if (a.retainer != null && cents(a.retainer) != null) u.retainer = Math.max(0, cents(a.retainer));
+    return ev(u);
+  }
+  if (act === 'approve_intake' || act === 'decline_intake') { const id = 'IN-' + invNo(a.request); return Object.hasOwn(s.intake, id) ? ev({ id, note: String(a.note || '') }) : { kind: 'view', view: 'intake', args: {} }; }
   const inv = () => { const n = invNo(a.invoice); return n && s.inv[n] ? n : null; };
   if (['log_time', 'log_cost', 'draft_invoice', 'trust_deposit', 'trust_disburse'].includes(act)) {
     const p = pick(a.matter); if (!p.m) return { kind: 'choose', text: p.text, options: p.ask, step, key: 'matter' };
@@ -360,7 +465,7 @@ function resolve(s, role, step, today) {
 
 /* Built-in parser: used when the AI is not available. */
 const MONTHS = 'january february march april may june july august september october november december'.split(' ');
-function parse(text, role, today) {
+function parse(text, role, today, s = SEEDED) {
   const t = text.trim(), l = t.toLowerCase(), has = r => r.test(l), S = (action, args = {}) => [{ action, args }];
   if (/\b(don'?t|do not|never|not yet)\b/.test(l)) return [];
   const inv = (l.match(/\b(1\d{3})\b/) || [])[1], money = (l.replace(/\b(invoice|inv|bill)\s*#?\s*\d+/g, '').match(/\$\s?([\d,]+(?:\.\d+)?)\s*(k)?|\b(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d\d)\b/) || []);
@@ -369,6 +474,21 @@ function parse(text, role, today) {
   let through; if (mo >= 0) { let y = +today.slice(0, 4); if (mo + 1 > +today.slice(5, 7)) y--; through = new Date(Date.UTC(y, mo + 1, 0)).toISOString().slice(0, 10); }
   if (has(/^reset\b/)) return S('reset');
   if (has(/^(help|what can)/)) return S('help');
+  if (has(/^(home|menu|modules|all modules|start)\b/)) return S('home');
+  const req = (l.match(/\bin[- ]?(\d+)\b/) || l.match(/\b(?:intake|request)\s*#?\s*(\d+)/) || [])[1], why = (t.match(/\b(?:because|reason:?|note:?)\s+(.+)$/i) || [])[1] || '';
+  if (req && has(/\b(approve|open|clear)\b/)) return S('approve_intake', { request: req, note: why });
+  if (req && has(/\b(decline|reject)\b/)) return S('decline_intake', { request: req, note: why });
+  if (req && has(/\bcredit\b/)) { if (has(/\bwaive\b/)) return S('update_intake', { request: req, credit_required: false, note: why }); if (has(/\b(fail|failed|did not|didn'?t)\b/)) return S('update_intake', { request: req, credit_result: 'failed' }); if (has(/\b(pass|passed|cleared)\b/)) return S('update_intake', { request: req, credit_result: 'passed' }); }
+  if (req && has(/\bretainer\b/)) { if (has(/\bwaive\b/)) return S('update_intake', { request: req, retainer: 0, note: why }); if (amount) return S('update_intake', { request: req, retainer: amount }); }
+  if (req && has(/\bletter\b/) && has(/\bsigned\b/)) return S('update_intake', { request: req, letter_signed: true, letter_signed_by: (t.match(/\bsigned by\s+(.+?)(?:\s+(?:on|today|yesterday)\b|[.,]|$)/i) || [])[1] || '', letter_date: (l.match(/\d{4}-\d\d-\d\d/) || [])[0] });
+  if (req) return S('request', { request: req });
+  const cf = t.match(/\bconflicts?\b.*?\b(?:for|on|against|with)\s+(.+?)[?.]?$/i); if (cf) return S('conflicts', { name: cf[1] });
+  if (has(/\b(open|new|start|create|add|set ?up|onboard)\b.*\b(matter|client|case)\b/) && !has(/\binvoice|\bunbilled/)) {
+    const body = t.replace(/^.*?\b(matter|client|case)\b/i, ' '), end = '(?=\\s+(?:against|versus|vs\\.?|about|regarding|called|named)\\b|[:,]|$)', g = r => ((body.match(new RegExp(r + '\\s+(.+?)' + end, 'i')) || [])[1] || '').trim();
+    const cl = g('\\bfor') || (/\bclient\b/i.test(t) && !/\bmatter\b/i.test(t) ? (body.match(new RegExp('^\\s*[:,]?\\s*(?:called|named)?\\s*(.+?)' + end, 'i')) || [])[1] || '' : '');
+    return S('new_matter', { client: cl.trim(), adverse: g('\\b(?:against|versus|vs\\.?)'), matter_name: g('\\b(?:about|regarding|called|named)') || ((body.match(/:\s*(.+)$/) || [])[1] || '') });
+  }
+  if (has(/\bintake\b/)) return S('intake');
   if (has(/\b(what'?s|what is) (next|waiting|on my)|\bqueue\b|to ?do/)) return S('queue');
   const jeN = l.match(/\bje[- ]?(\d+)/);
   if (has(/\b(reverse|undo)\b/) && jeN) return S('reverse_entry', { entry: jeN[1], reason: (t.match(/\b(?:because|reason:?)\s+(.+)$/i) || [])[1] || '' });
@@ -401,12 +521,13 @@ function parse(text, role, today) {
   if (has(/\b(guideline|rules?|rate cap)/)) return S('guidelines', { client: t });
   if (has(/\b(audit|history|who changed)\b/)) return S('audit');
   if (has(/\bmy (time|hours|entries)\b/)) return S('my_time');
+  if (has(/\b(clients|matters)\b/)) return S('clients');
   if (inv) return S('invoice', { invoice: inv });
   if (has(/\binvoices\b/)) return S('invoices');
-  if (has(/^(show|open|find|look up)\b/) && findMatters(t).length) return S('matter', { matter: t });
+  if (has(/^(show|open|find|look up)\b/) && findMatters(s, t).length) return S('matter', { matter: t });
   return [];
 }
 
-const E = { ROLES, ACCOUNTS, CLIENTS, MATTERS, TKS, CAN, VIEWS, WRITES, usd, isDate, attempt, replay, invoice, violations, lineAmt, line, clientOf, trustBal, trialBalance, trustRec, unbilled, aging, resolve, parse, findMatters, acct };
+const E = { ROLES, ACCOUNTS, CLIENTS: CLIENTS0, MATTERS: MATTERS0, DEFAULTS, intakeNeeds, awaiting, conflicts, intakeHits, findClient, TKS, CAN, VIEWS, WRITES, usd, isDate, attempt, replay, invoice, violations, lineAmt, line, clientOf, trustBal, trialBalance, trustRec, unbilled, aging, resolve, parse, findMatters, acct };
 if (typeof module !== 'undefined') module.exports = E; else root.FirmOps = E;
 })(typeof window !== 'undefined' ? window : globalThis);
