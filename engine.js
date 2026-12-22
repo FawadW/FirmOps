@@ -12,7 +12,7 @@ const ROLES = {
 const ACCOUNTS = {
   1010: ['Operating cash', 'asset'], 1020: ['Trust cash (IOLTA)', 'asset'], 1200: ['Accounts receivable', 'asset'],
   1300: ['Client costs advanced', 'asset'], 2100: ['Client trust liability', 'liability'], 3000: ['Partner capital', 'equity'],
-  4000: ['Fee revenue', 'revenue'], 5200: ['Client costs written off', 'expense'],
+  4000: ['Fee revenue', 'revenue'], 4900: ['Billing discounts', 'contra revenue'], 4910: ['Prompt payment discounts', 'contra revenue'], 5200: ['Client costs written off', 'expense'],
 };
 const CLIENTS0 = {
   ACM: { name: 'Acme Industrial', rateCap: 65000, minNarr: 40, costCap: 25000, threshold: 500000 },
@@ -35,7 +35,7 @@ const CAN = {
   'time.log': ['timekeeper', 'billing', 'partner'], 'cost.log': ['billing', 'controller'],
   'inv.draft': ['billing'], 'line.edit': ['timekeeper', 'billing', 'partner'], 'inv.discard': ['billing', 'partner'],
   'inv.approve': ['billing', 'partner'], 'inv.post': ['billing', 'controller'], 'pay.receive': ['billing', 'controller'],
-  'intake.request': ['timekeeper', 'billing', 'partner'], 'intake.update': ['billing', 'partner'], 'intake.approve': ['partner'], 'intake.decline': ['partner'],
+  'intake.request': ['timekeeper', 'billing', 'partner'], 'matter.discount': ['partner'], 'intake.update': ['billing', 'partner'], 'intake.approve': ['partner'], 'intake.decline': ['partner'],
   'pay.trust': ['trust'], 'trust.deposit': ['trust'], 'trust.disburse': ['trust'], 'je.reverse': ['controller'],
 };
 const VIEWS = {
@@ -46,6 +46,7 @@ const VIEWS = {
   trust_rec: ['trust', 'controller'], trial_balance: ['controller'], journal: ['controller', 'trust'], audit: ['partner', 'controller'],
 };
 const DEFAULTS = { rateCap: 72500, minNarr: 30, costCap: 50000, threshold: 1000000 };
+VIEWS.discounts = ['billing', 'partner', 'controller'];
 VIEWS.home = VIEWS.clients = VIEWS.queue; VIEWS.intake = VIEWS.request = VIEWS.conflicts = ['timekeeper', 'billing', 'partner'];
 for (const t of [CAN, VIEWS]) for (const k in t) if (!t[k].includes('admin')) t[k] = [...t[k], 'admin'];
 class Rule extends Error {}
@@ -58,6 +59,68 @@ const blank = () => ({ clients: structuredClone(CLIENTS0), matters: structuredCl
 const clientOf = (s, m) => s.clients[s.matters[m].client];
 const lineAmt = l => l.id[0] === 'T' ? Math.round(l.hours * l.rate) : l.bill;
 const line = (s, id) => s.time[id] || s.cost[id];
+const days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+const pctOf = (cents, pct) => Math.round(cents * Math.round(pct * 100) / 10000);
+/* Discounts. Terms live on the matter. Fees only: client costs are passed through at cost.
+   Volume counts fees before discounts on approved and posted invoices.
+   'whole': reaching a tier applies its percentage to every fee on this matter in the period, back to the first
+   dollar, so the invoice that reaches it also carries a catch-up for earlier invoices. Nothing is ever clawed back.
+   'bracket': each percentage applies only to the fees inside its tier. */
+function volume(s, i, basis, year) {
+  const f = x => x.lines.filter(l => l[0] === 'T').reduce((b, l) => b + lineAmt(s.time[l]), 0), v = { prior: 0, own: 0, given: 0 };
+  for (const x of Object.values(s.inv)) {
+    if (x.n === i.n || !['approved', 'posted', 'paid'].includes(x.status)) continue;
+    if (basis === 'client' ? s.matters[x.matter].client !== s.matters[i.matter].client || (x.date || x.approvedOn || '').slice(0, 4) !== year : x.matter !== i.matter) continue;
+    v.prior += f(x); if (x.matter === i.matter) { v.own += f(x); v.given += x.disc?.amount || 0; }
+  }
+  return v;
+}
+function billingDiscount(terms, v, fees) {
+  const parts = [], t = terms?.tiers || [], prior = v.prior; let carry = 0;
+  if (terms?.kind === 'tiers' && terms.method === 'whole') {
+    const x = t.filter(k => prior + fees >= k.over).at(-1);
+    if (x && fees) {
+      const due = Math.max(0, pctOf(v.own + fees, x.pct) - v.given), amount = Math.min(due, fees), now = Math.min(amount, pctOf(fees, x.pct)); carry = due - amount;
+      if (now) parts.push({ fees, pct: x.pct, amount: now, part: now < pctOf(fees, x.pct) });
+      if (amount > now) parts.push({ fees: v.own, pct: x.pct, amount: amount - now, given: v.given, catchUp: true });
+    }
+  } else t.forEach((x, k) => { const lo = Math.max(prior, x.over), hi = Math.min(prior + fees, t[k + 1] ? t[k + 1].over : Infinity); if (hi > lo) parts.push({ fees: hi - lo, pct: x.pct, amount: pctOf(hi - lo, x.pct) }); });
+  return { prior, parts, carry, amount: parts.reduce((a, x) => a + x.amount, 0) };
+}
+// What settles a posted invoice on a given day, after any discount for paying quickly.
+function payoff(s, n, date) {
+  const i = invoice(s, n), age = Math.max(0, days(i.date || date, date)), t = i.status === 'posted' && (i.coll || []).find(x => age <= x.days);
+  const d = t ? Math.min(i.balance, pctOf(i.netFees, t.pct)) : 0;
+  return { amount: i.balance - d, discount: d, pct: d ? t.pct : 0, days: d ? t.days : 0, until: d ? new Date(Date.parse(i.date) + t.days * 864e5).toISOString().slice(0, 10) : null };
+}
+function checkPay(s, n, amount, date) {
+  const p = payoff(s, n, date), i = invoice(s, n);
+  if (p.discount && amount > p.amount && amount <= i.balance) no(`The ${p.pct}% prompt payment discount applies, so ${usd(p.amount)} settles invoice ${n} in full.`);
+  return p.discount && amount === p.amount ? p.discount : 0;
+}
+function cleanTerms(a) {
+  const pct = v => typeof v === 'number' && v > 0 && v <= 100 && Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, b = a.billing || {}, c = a.collection || [];
+  if (!['none', 'flat', 'tiers'].includes(b.kind)) no('Choose no billing discount, a flat one, or tiers.');
+  let tiers = [];
+  if (b.kind !== 'none') {
+    tiers = (Array.isArray(b.tiers) ? b.tiers : []).map(t => ({ over: b.kind === 'flat' ? 0 : t.over, pct: t.pct }));
+    if (!tiers.length) no(b.kind === 'flat' ? 'What percentage is the flat discount?' : 'Add at least one billing tier.');
+    if (tiers.length > 8 || (b.kind === 'flat' && tiers.length > 1)) no('That is too many billing tiers.');
+    if (tiers.some(t => !pct(t.pct) || !Number.isSafeInteger(t.over) || t.over < 0)) no(b.kind === 'flat' ? 'The discount has to be above 0% and no more than 100%.' : 'Each billing tier needs a starting fee amount and a percentage from 0.01 to 100.');
+    if (tiers.some((t, k) => k && t.over <= tiers[k - 1].over)) no('Each billing tier has to start at a higher amount than the one before it.');
+  }
+  if (!Array.isArray(c) || c.length > 8) no('That is too many payment tiers.');
+  const coll = c.map(t => ({ days: t.days, pct: t.pct }));
+  if (coll.some(t => !pct(t.pct) || !Number.isInteger(t.days) || t.days < 0 || t.days > 365)) no('Each payment tier needs a number of days from 0 to 365 and a percentage from 0.01 to 100.');
+  if (coll.some((t, k) => k && (t.days <= coll[k - 1].days || t.pct >= coll[k - 1].pct))) no('Payment tiers go from fastest to slowest, and a slower payment has to earn a smaller discount.');
+  return { billing: { kind: b.kind, basis: b.basis === 'client' ? 'client' : 'matter', method: b.method === 'whole' ? 'whole' : 'bracket', tiers }, collection: coll };
+}
+function sayTerms(d) {
+  const b = d?.billing, c = d?.collection || [], out = [];
+  if (b?.tiers.length) out.push(b.kind === 'flat' ? `${b.tiers[0].pct}% off all fees` : (b.method === 'whole' ? b.tiers.map(t => t.over ? `${t.pct}% off all fees, back to the first dollar, once they reach ${usd(t.over)}` : `${t.pct}% off all fees`) : b.tiers.map((t, k) => `${t.pct}% off fees ${b.tiers[k + 1] ? `from ${usd(t.over)} to ${usd(b.tiers[k + 1].over)}` : `over ${usd(t.over)}`}`)).join(', ') + (b.basis === 'client' ? ', counting all of the client\'s matters this calendar year' : ', counting fees billed on this matter to date'));
+  if (c.length) out.push(c.map(t => `${t.pct}% off fees if paid in full within ${t.days} days`).join(', '));
+  return out;
+}
 
 function violations(s, l) {
   const g = clientOf(s, l.matter), v = [];
@@ -74,9 +137,11 @@ function invoice(s, n) {
   const fees = lines.filter(l => l.id[0] === 'T').reduce((a, l) => a + lineAmt(l), 0);
   const costs = lines.filter(l => l.id[0] === 'C').reduce((a, l) => a + l.bill, 0);
   const writeoff = lines.filter(l => l.id[0] === 'C').reduce((a, l) => a + l.amount - l.bill, 0);
-  const total = fees + costs, live = i.status === 'posted' || i.status === 'paid';
+  const disc = i.disc || (i.status === 'draft' ? billingDiscount(s.matters[i.matter].discount?.billing, volume(s, i, s.matters[i.matter].discount?.billing?.basis, (i.drafted || i.through).slice(0, 4)), fees) : { amount: 0, parts: [], prior: 0 });
+  const netFees = fees - disc.amount, coll = i.coll || (i.status === 'draft' ? s.matters[i.matter].discount?.collection : null) || [];
+  const total = netFees + costs, live = i.status === 'posted' || i.status === 'paid';
   const v = lines.flatMap(l => violations(s, l).map(x => ({ ...x, line: l.id })));
-  return { ...i, lines, fees, costs, writeoff, total, balance: live ? total - i.paid : 0, violations: v, needsPartner: total > clientOf(s, i.matter).threshold };
+  return { ...i, lines, fees, disc, netFees, coll, costs, writeoff, total, balance: live ? total - i.paid : 0, violations: v, needsPartner: total > clientOf(s, i.matter).threshold };
 }
 const trustBal = (s, m) => s.trustTx.reduce((a, t) => a + (!m || t.matter === m ? t.amount : 0), 0);
 const acct = (s, a) => s.je.reduce((t, j) => t + j.lines.reduce((x, l) => x + (l.a === +a ? l.dr - l.cr : 0), 0), 0);
@@ -125,6 +190,12 @@ const awaiting = (s, m) => s.matters[m].retainer && !s.matters[m].funded ? s.mat
 const isOpen = (s, m) => { const r = awaiting(s, m); if (r) no(`${m} is waiting on its ${usd(r)} retainer. It has ${usd(trustBal(s, m))} in trust so far, and opens for time and costs once the full amount is in.`); };
 const needIn = (s, id) => (Object.hasOwn(s.intake, id) && s.intake[id]) || no(`There is no intake request ${id}.`);
 const DO = {
+  'matter.discount'(s, a) {
+    needM(s, a.matter); const t = cleanTerms(a), old = s.matters[a.matter].discount;
+    if (JSON.stringify(old || { billing: { kind: 'none', basis: t.billing.basis, method: t.billing.method, tiers: [] }, collection: [] }) === JSON.stringify(t)) no('Those are already the discount terms on this matter.');
+    s.matters[a.matter].discount = t; const say = sayTerms(t);
+    return say.length ? `Set discounts on ${a.matter}: ${say.join('; ')}` : `Removed discounts from ${a.matter}`;
+  },
   'intake.request'(s, a, ev) {
     const txt = (v, n) => String(v || '').trim().slice(0, n), name = txt(a.name, 80), matter = txt(a.matter, 100);
     const adverse = [...new Set((Array.isArray(a.adverse) ? a.adverse : []).map(x => txt(x, 80)).filter(Boolean))].slice(0, 20);
@@ -215,7 +286,7 @@ const DO = {
     const ls = [...Object.values(s.time), ...Object.values(s.cost)].filter(l => l.matter === a.matter && !l.inv && l.date <= a.through).sort((x, y) => x.id[0] === y.id[0] ? x.date.localeCompare(y.date) : x.id[0] === 'T' ? -1 : 1);
     if (!ls.length) no(`${a.matter} has no unbilled time or costs through ${a.through}.`);
     const n = ++s.n.inv;
-    s.inv[n] = { n, matter: a.matter, through: a.through, status: 'draft', lines: ls.map(l => l.id), paid: 0, date: null };
+    s.inv[n] = { n, matter: a.matter, through: a.through, status: 'draft', lines: ls.map(l => l.id), paid: 0, date: null, drafted: ev.date };
     for (const l of ls) l.inv = n;
     return `Drafted invoice ${n} for ${a.matter}, ${ls.length} lines`;
   },
@@ -228,29 +299,35 @@ const DO = {
     const i = need(s, a.inv); if (i.status !== 'draft') no(`Invoice ${i.n} is ${i.status}, not draft.`);
     if (i.violations.length) no(`Invoice ${i.n} still has ${i.violations.length} guideline ${i.violations.length === 1 ? 'issue' : 'issues'} to fix.`);
     if (i.needsPartner && !['partner', 'admin'].includes(ev.role)) no(`${usd(i.total)} is over ${clientOf(s, i.matter).name}'s ${usd(clientOf(s, i.matter).threshold)} threshold, so the billing partner has to approve it.`);
-    s.inv[i.n].status = 'approved'; s.inv[i.n].approvedBy = ev.role;
-    return `Approved invoice ${i.n} at ${usd(i.total)}`;
+    const terms = s.matters[i.matter].discount;
+    // Terms and tiers are locked at approval, so later changes never move an approved invoice.
+    const disc = billingDiscount(terms?.billing, volume(s, i, terms?.billing?.basis, ev.date.slice(0, 4)), i.fees), total = i.netFees + i.disc.amount - disc.amount + i.costs;
+    if (total > clientOf(s, i.matter).threshold && !['partner', 'admin'].includes(ev.role)) no('This invoice is over the client\'s threshold, so the billing partner has to approve it.');
+    Object.assign(s.inv[i.n], { status: 'approved', approvedBy: ev.role, approvedOn: ev.date, disc, coll: structuredClone(terms?.collection || []) });
+    return `Approved invoice ${i.n} at ${usd(total)}` + (disc.amount ? ` after a ${usd(disc.amount)} discount` : '');
   },
   'inv.post'(s, a, ev) {
     const i = need(s, a.inv); if (i.status !== 'approved') no(i.status === 'draft' ? `Invoice ${i.n} has to be approved before it can post.` : `Invoice ${i.n} is already ${i.status}.`);
-    const id = post(s, ev, `Invoice ${i.n}, ${clientOf(s, i.matter).name}`, [[1200, i.total, 0], [5200, i.writeoff, 0], [4000, 0, i.fees], [1300, 0, i.costs + i.writeoff]], 'inv:' + i.n);
-    Object.assign(s.inv[i.n], { status: 'posted', date: ev.date, je: id });
+    const id = post(s, ev, `Invoice ${i.n}, ${clientOf(s, i.matter).name}`, [[1200, i.total, 0], [4900, i.disc.amount, 0], [5200, i.writeoff, 0], [4000, 0, i.fees], [1300, 0, i.costs + i.writeoff]], 'inv:' + i.n);
+    Object.assign(s.inv[i.n], { status: 'posted', date: ev.date, je: id }); settle(s, i.n, 0);
     return `Posted invoice ${i.n} for ${usd(i.total)}` + (i.approvedBy === ev.role ? '. The same person approved and posted it' : '');
   },
   'pay.receive'(s, a, ev) {
     const i = need(s, a.inv); if (i.status !== 'posted') no(`Invoice ${i.n} is ${i.status}, so it cannot take a payment.`); amt(a.amount);
     if (a.amount > i.balance) no(`Invoice ${i.n} only has ${usd(i.balance)} outstanding.`);
-    post(s, ev, `Payment on invoice ${i.n}`, [[1010, a.amount, 0], [1200, 0, a.amount]], 'pay:' + i.n); settle(s, i.n, a.amount);
-    return `Received ${usd(a.amount)} on invoice ${i.n}`;
+    const d = checkPay(s, i.n, a.amount, ev.date);
+    post(s, ev, `Payment on invoice ${i.n}`, [[1010, a.amount, 0], [4910, d, 0], [1200, 0, a.amount + d]], 'pay:' + i.n); settle(s, i.n, a.amount, d);
+    return `Received ${usd(a.amount)} on invoice ${i.n}` + (d ? `, settled in full with a ${usd(d)} prompt payment discount` : '');
   },
   'pay.trust'(s, a, ev) {
     const i = need(s, a.inv); if (i.status !== 'posted') no(i.status === 'paid' ? `Invoice ${i.n} is already paid.` : `Invoice ${i.n} is ${i.status}. Trust money can only pay a posted invoice.`); amt(a.amount);
     const b = trustBal(s, i.matter);
     if (a.amount > b) no(`${i.matter} only has ${usd(b)} in trust. Paying ${usd(a.amount)} would use another client's money.`);
     if (a.amount > i.balance) no(`Invoice ${i.n} only has ${usd(i.balance)} outstanding. The rest has to stay in trust.`);
-    const id = post(s, ev, `Trust applied to invoice ${i.n}`, [[2100, a.amount, 0], [1020, 0, a.amount], [1010, a.amount, 0], [1200, 0, a.amount]], 'pay:' + i.n);
-    s.trustTx.push({ je: id, date: ev.date, matter: i.matter, amount: -a.amount, desc: `Transfer for invoice ${i.n}`, cleared: false }); settle(s, i.n, a.amount);
-    return `Paid ${usd(a.amount)} on invoice ${i.n} from ${i.matter} trust`;
+    const d = checkPay(s, i.n, a.amount, ev.date);
+    const id = post(s, ev, `Trust applied to invoice ${i.n}`, [[2100, a.amount, 0], [1020, 0, a.amount], [1010, a.amount, 0], [4910, d, 0], [1200, 0, a.amount + d]], 'pay:' + i.n);
+    s.trustTx.push({ je: id, date: ev.date, matter: i.matter, amount: -a.amount, desc: `Transfer for invoice ${i.n}`, cleared: false }); settle(s, i.n, a.amount, d);
+    return `Paid ${usd(a.amount)} on invoice ${i.n} from ${i.matter} trust` + (d ? `, settled in full with a ${usd(d)} prompt payment discount` : '');
   },
   'trust.deposit'(s, a, ev) {
     needM(s, a.matter); amt(a.amount);
@@ -279,12 +356,12 @@ const DO = {
     if (t) s.trustTx.push({ je: id, date: ev.date, matter: t.matter, amount: -t.amount, desc: `Reversal of ${j.id}`, cleared: false });
     if (t && s.matters[t.matter].retainer && trustBal(s, t.matter) < s.matters[t.matter].retainer && ![...Object.values(s.time), ...Object.values(s.cost)].some(x => x.matter === t.matter)) s.matters[t.matter].funded = false;
     if (k === 'inv') { for (const x of s.inv[r].lines) line(s, x).inv = null; Object.assign(s.inv[r], { status: 'reversed', lines: [] }); }
-    if (k === 'pay') { const amount = j.lines.find(l => l.a === 1200).cr; s.inv[r].paid -= amount; s.inv[r].status = 'posted'; }
+    if (k === 'pay') { const amount = j.lines.find(l => l.a === 1200).cr; s.inv[r].paid -= amount; s.inv[r].payDisc = (s.inv[r].payDisc || 0) - (j.lines.find(l => l.a === 4910)?.dr || 0); s.inv[r].status = 'posted'; }
     if (/^C\d/.test(k)) delete s.cost[k];
     return `Reversed ${j.id}`;
   },
 };
-function settle(s, n, a) { s.inv[n].paid += a; if (invoice(s, n).balance === 0) s.inv[n].status = 'paid'; }
+function settle(s, n, a, d = 0) { s.inv[n].paid += a + d; s.inv[n].payDisc = (s.inv[n].payDisc || 0) + d; if (invoice(s, n).balance === 0) s.inv[n].status = 'paid'; }
 
 function apply(s, ev) {
   if (!Object.hasOwn(DO, ev.type) || (ev.type === 'open' && !ev.seed)) no('I do not have an action for that.');
@@ -346,6 +423,7 @@ const SEED = (() => {
   add('2026-12-17', 'trust', 'trust.disburse', { matter: 'HAL-001', amount: 115000, payee: 'Court reporter' });
   add('2026-12-18', 'trust', 'trust.deposit', { matter: 'ACM-002', amount: 500000, memo: 'Retainer' });
   add('2026-12-21', 'billing', 'intake.request', { name: 'Northgate Logistics', contact: 'Sam Ortega, General Counsel', matter: 'Warehouse services agreement', practice: 'Commercial contracts', adverse: ['Pell Harbor Storage'], lead: 'MO', needCredit: true, retainer: 500000 });
+  add('2026-12-01', 'partner', 'matter.discount', { matter: 'HAL-001', billing: { kind: 'tiers', basis: 'client', method: 'whole', tiers: [{ over: 1000000, pct: 5 }, { over: 2000000, pct: 10 }] }, collection: [{ days: 10, pct: 3 }, { days: 30, pct: 1 }] });
   return e;
 })();
 const SEEDED = (() => { const s = blank(); for (const e of SEED) apply(s, e); return s; })();
@@ -371,13 +449,17 @@ function unbilled(s, by) {
   }
   return Object.values(g).sort((a, b) => b.amount - a.amount);
 }
-const days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
 function aging(s, today) {
   return Object.values(s.inv).filter(i => i.status === 'posted').map(i => { const v = invoice(s, i.n); return { n: i.n, client: clientOf(s, i.matter).name, age: Math.max(0, days(i.date, today)), balance: v.balance }; }).sort((a, b) => b.age - a.age);
 }
 
 /* Turning a request (from the AI or the built-in parser) into something checked. */
+// Discounts actually given, by matter, from what has posted.
+function discountsGiven(s) {
+  return Object.keys(s.matters).map(m => { const iv = Object.values(s.inv).filter(i => i.matter === m && ['posted', 'paid'].includes(i.status)).map(i => invoice(s, i.n)); return { m, terms: sayTerms(s.matters[m].discount), fees: iv.reduce((a, i) => a + i.fees, 0), billing: iv.reduce((a, i) => a + i.disc.amount, 0), collection: iv.reduce((a, i) => a + (i.payDisc || 0), 0) }; });
+}
 const WRITES = {
+  set_discount: 'matter.discount',
   log_time: 'time.log', log_cost: 'cost.log', new_matter: 'intake.request', update_intake: 'intake.update', approve_intake: 'intake.approve', decline_intake: 'intake.decline', draft_invoice: 'inv.draft', edit_line: 'line.edit', fix_violations: 'line.edit', approve_invoice: 'inv.approve', discard_draft: 'inv.discard',
   post_invoice: 'inv.post', pay_from_trust: 'pay.trust', receive_payment: 'pay.receive', trust_deposit: 'trust.deposit', trust_disburse: 'trust.disburse', reverse_entry: 'je.reverse',
 };
@@ -438,9 +520,19 @@ function resolve(s, role, step, today) {
   }
   if (act === 'approve_intake' || act === 'decline_intake') { const id = 'IN-' + invNo(a.request); return Object.hasOwn(s.intake, id) ? ev({ id, note: String(a.note || '') }) : { kind: 'view', view: 'intake', args: {} }; }
   const inv = () => { const n = invNo(a.invoice); return n && s.inv[n] ? n : null; };
-  if (['log_time', 'log_cost', 'draft_invoice', 'trust_deposit', 'trust_disburse'].includes(act)) {
+  if (['log_time', 'log_cost', 'draft_invoice', 'trust_deposit', 'trust_disburse', 'set_discount'].includes(act)) {
     const p = pick(a.matter); if (!p.m) return { kind: 'choose', text: p.text, options: p.ask, step, key: 'matter' };
     const matter = p.m, d = isDate(a.date) ? a.date : today;
+    if (act === 'set_discount') {
+      const cur = s.matters[matter].discount || { billing: { kind: 'none', basis: 'matter', method: 'whole', tiers: [] }, collection: [] }, num = v => { const n = parseFloat(String(v ?? '').replace(/[%$,\s]/g, '')); return isFinite(n) ? n : NaN; };
+      const L = v => Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : null, bt = L(a.billing_tiers), pt = L(a.payment_tiers), b = structuredClone(cur.billing);
+      if (a.billing_type === 'none') { b.kind = 'none'; b.tiers = []; }
+      else if (bt?.length) { b.tiers = bt.map(t => ({ over: cents(t.over_fees ?? 0) ?? NaN, pct: num(t.percent) })).sort((x, y) => x.over - y.over); b.kind = b.tiers.length === 1 && b.tiers[0].over === 0 ? 'flat' : 'tiers'; }
+      if (b.kind !== 'tiers') b.method = 'whole';
+      if (['whole', 'bracket'].includes(a.billing_method)) b.method = a.billing_method;
+      if (a.billing_basis) b.basis = a.billing_basis === 'client_year' ? 'client' : 'matter';
+      return ev({ matter, billing: b, collection: pt ? pt.map(t => ({ days: Math.round(num(t.within_days)), pct: num(t.percent) })).sort((x, y) => x.days - y.days) : structuredClone(cur.collection) });
+    }
     if (act === 'log_time') { const tk = ROLES[role].tk || findTk(a.timekeeper); if (!tk) return { kind: 'choose', text: 'Whose time is this?', options: Object.keys(TKS), step, key: 'timekeeper' }; return ev({ matter, tk, workDate: d, hours: +a.hours || 0, narrative: String(a.narrative || '') }); }
     if (act === 'log_cost') { const c = cents(a.amount); return c > 0 ? ev({ matter, costDate: d, amount: c, desc: String(a.description || '') }) : say('How much was the cost?'); }
     if (act === 'draft_invoice') return ev({ matter, through: isDate(a.through) ? a.through : today });
@@ -459,7 +551,7 @@ function resolve(s, role, step, today) {
     const edits = invoice(s, n).violations.filter(v => v.fix).map(v => v.fix);
     return edits.length ? ev({ edits }) : { kind: 'view', view: 'invoice', args: { invoice: n } };
   }
-  if (act === 'pay_from_trust' || act === 'receive_payment') { const c = a.amount == null || a.amount === '' ? invoice(s, n).balance : cents(a.amount); return ev({ inv: n, amount: c }); }
+  if (act === 'pay_from_trust' || act === 'receive_payment') { const c = a.amount == null || a.amount === '' ? payoff(s, n, today).amount : cents(a.amount); return ev({ inv: n, amount: c }); }
   return ev({ inv: n });
 }
 
@@ -489,6 +581,14 @@ function parse(text, role, today, s = SEEDED) {
     return S('new_matter', { client: cl.trim(), adverse: g('\\b(?:against|versus|vs\\.?)'), matter_name: g('\\b(?:about|regarding|called|named)') || ((body.match(/:\s*(.+)$/) || [])[1] || '') });
   }
   if (has(/\bintake\b/)) return S('intake');
+  if (has(/\bdiscounts?\b/) || has(/%.*\b(off|within \d+ days|(over|above|reach(es)?|at) \$?\d)/)) {
+    if (inv) return [];
+    const N = x => +x.replace(/,/g, ''), pay = [...l.matchAll(/(\d+(?:\.\d+)?)\s*(?:%|percent)[^%]*?\bwithin\s+(\d+)\s+days?/g)].map(x => ({ within_days: +x[2], percent: +x[1] }));
+    const rest = l.replace(/(\d+(?:\.\d+)?)\s*(?:%|percent)[^%]*?\bwithin\s+(\d+)\s+days?/g, ' '), bill = [...rest.matchAll(/(\d+(?:\.\d+)?)\s*(?:%|percent)(?:[^%$\d]*?\b(?:over|above|after|past|at|reach(?:es|ing)?)\s*\$?\s*([\d,]+)\s*(k)?)?/g)].map(x => ({ percent: +x[1], over_fees: x[2] ? N(x[2]) * (x[3] ? 1000 : 1) : 0 }));
+    const wipe = has(/\b(remove|delete|clear|no more)\b/);
+    if (!pay.length && !bill.length && !wipe && !has(/\b(add|set|give|edit|change|create|offer|new|up)\b/)) return S('discounts');
+    return S('set_discount', { matter: t.replace(/\b(discount|tier(ed)?|brackets?|billing|collections?|matter)s?\b/ig, ''), ...(wipe ? { billing_type: 'none', payment_tiers: [] } : {}), ...(bill.length ? { billing_tiers: bill } : {}), ...(pay.length ? { payment_tiers: pay } : {}), ...(has(/\b(client'?s?|year|annual)\b/) && bill.length ? { billing_basis: 'client_year' } : {}), ...(has(/\b(brackets?|marginal)\b/) ? { billing_method: 'bracket' } : has(/first dollar|retroactive/) ? { billing_method: 'whole' } : {}) });
+  }
   if (has(/\b(what'?s|what is) (next|waiting|on my)|\bqueue\b|to ?do/)) return S('queue');
   const jeN = l.match(/\bje[- ]?(\d+)/);
   if (has(/\b(reverse|undo)\b/) && jeN) return S('reverse_entry', { entry: jeN[1], reason: (t.match(/\b(?:because|reason:?)\s+(.+)$/i) || [])[1] || '' });
@@ -528,6 +628,6 @@ function parse(text, role, today, s = SEEDED) {
   return [];
 }
 
-const E = { ROLES, ACCOUNTS, CLIENTS: CLIENTS0, MATTERS: MATTERS0, DEFAULTS, intakeNeeds, awaiting, conflicts, intakeHits, findClient, TKS, CAN, VIEWS, WRITES, usd, isDate, attempt, replay, invoice, violations, lineAmt, line, clientOf, trustBal, trialBalance, trustRec, unbilled, aging, resolve, parse, findMatters, acct };
+const E = { ROLES, ACCOUNTS, CLIENTS: CLIENTS0, MATTERS: MATTERS0, DEFAULTS, intakeNeeds, awaiting, payoff, sayTerms, cleanTerms, discountsGiven, billingDiscount, conflicts, intakeHits, findClient, TKS, CAN, VIEWS, WRITES, usd, isDate, attempt, replay, invoice, violations, lineAmt, line, clientOf, trustBal, trialBalance, trustRec, unbilled, aging, resolve, parse, findMatters, acct };
 if (typeof module !== 'undefined') module.exports = E; else root.FirmOps = E;
 })(typeof window !== 'undefined' ? window : globalThis);
