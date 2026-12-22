@@ -1,12 +1,45 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>FirmOps</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
-  </body>
-</html>
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>FirmOps chat</title>
+<meta name="claude:search" content="A law firm billing and trust accounting app that runs entirely inside one chat. People type a request to log time, draft and approve invoices, post to the general ledger, pay from trust, or reconcile, then confirm it on a card. Black and white with mint. Also called a conversational legal billing system or chat-first practice management prototype. All data is sample data.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b0c0b);--ink:light-dark(#0b0c0b,#f2f5f3);--mint:light-dark(#b8f5d0,#123a26);--soft:light-dark(#5a605c,#a3aca6);--line:light-dark(#d9dedb,#2c312e);--card:light-dark(#fff,#141614);--bad:light-dark(#a3180f,#ff9a8f);--btn:light-dark(#0b0c0b,#b8f5d0);--btnt:light-dark(#fff,#0b0c0b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
+h1,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:700;line-height:1.1;margin:0}p{margin:0}
+button,input,select,textarea{font:inherit;color:inherit}:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.b{min-height:44px;padding:8px 16px;border:1.5px solid var(--ink);border-radius:10px;background:none;cursor:pointer;font-weight:500;text-align:left}.b.go{background:var(--btn);color:var(--btnt);border-color:var(--btn)}.b:disabled{opacity:.45;cursor:default}
+.soft{color:var(--soft);font-size:14px}.bad{color:var(--bad)}.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+header{background:var(--mint)}header>div{max-width:860px;margin:auto;padding:14px 20px;display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between}
+h1{font-size:28px}header label{display:flex;gap:10px;align-items:center;font-size:14px}select{min-height:44px;border:1.5px solid var(--ink);border-radius:10px;background:var(--bg);padding:0 10px;font-size:16px;font-weight:500}
+#save{font-size:14px}
+</style>
+<header><div><div><h1>FirmOps</h1><span id="save">Sample law firm. Opening the ledger.</span></div><label for="role">Working as <select id="role"></select></label></div></header>
+<style>
+main{overflow-y:auto;overscroll-behavior:contain}#log{max-width:860px;margin:auto;padding:24px 20px 32px;display:grid;gap:18px}
+.me{justify-self:end;max-width:85%;background:var(--mint);padding:10px 16px;border-radius:16px 16px 4px 16px;overflow-wrap:anywhere;white-space:pre-wrap}
+.it{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}.it>p{max-width:66ch;overflow-wrap:anywhere}.sw{display:flex;gap:12px;align-items:center;color:var(--soft);font-size:14px}.sw::before,.sw::after{content:"";flex:1;border-top:1px solid var(--line)}
+.card{border:1.5px solid var(--ink);border-radius:14px;background:var(--card);overflow:hidden}.card.off{border-color:var(--line)}
+.card>*{padding:14px 18px}.card>*+*{border-top:1px solid var(--line)}.top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 20px;align-items:baseline}.top h3{font-size:21px}.top b{font:700 24px/1 "Space Grotesk",Inter,sans-serif;font-variant-numeric:tabular-nums}
+.act{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.st{font-size:14px;font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px 12px 8px 0;text-align:left;vertical-align:top;border-top:1px solid var(--line)}thead th{border:0;font-size:14px;font-weight:500;color:var(--soft);padding-top:0}td:last-child,th:last-child{padding-right:0}tfoot td{font-weight:600;border-top:1.5px solid var(--ink)}td,p{overflow-wrap:anywhere}
+.iss{margin-top:8px;display:grid;gap:8px;color:var(--bad);font-size:14px}.iss .b{color:var(--ink);justify-self:start}
+.f{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}.f label{font-size:14px;display:grid;gap:4px}.f .w{grid-column:1/-1}.f input,textarea{width:100%;min-height:44px;border:1.5px solid var(--soft);border-radius:8px;background:var(--bg);padding:8px 10px;font-size:16px}textarea{resize:vertical;color:var(--ink)}
+.bar{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr) auto;gap:4px 12px;align-items:center;font-size:15px}.bar i{height:22px;background:var(--mint);border:1px solid var(--ink);border-radius:4px;display:block}
+.lnk{all:unset;cursor:pointer;text-decoration:underline;text-underline-offset:3px;padding:10px 0}.lnk:focus-visible{outline:3px solid var(--ink)}
+@media(max-width:560px){.hide{display:none}.bar{grid-template-columns:minmax(0,1fr) auto}.bar i{grid-column:1/-1;grid-row:2}.card>*{padding:12px 14px}table{font-size:14px}header>div{padding:10px 16px}#log{padding-inline:16px}h1{font-size:24px}}
+</style>
+<main id="main"><div id="log" role="log" aria-live="polite" aria-label="Conversation"></div></main>
+<style>
+footer{border-top:1.5px solid var(--ink);background:var(--bg)}footer>div{max-width:860px;margin:auto;padding:12px 20px 14px;display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+#chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}#chips .b{flex:none;font-size:14px;border-color:var(--line)}#form{display:flex;gap:10px;align-items:end}#say{flex:1;height:48px;min-height:48px;max-height:140px;border-color:var(--ink);border-radius:12px;padding:11px 14px;resize:none}#send{min-height:48px}
+@media(max-width:560px){footer>div{padding:10px 16px 12px}}
+</style>
+<footer><div><div id="chips"></div><form id="form"><textarea id="say" rows="1" aria-label="Tell FirmOps what to do" placeholder="Tell FirmOps what to do"></textarea><button class="b go" id="send">Send</button></form></div></footer>
+<script src="engine.js"></script><script src="app.js"></script>
+</body></html>
