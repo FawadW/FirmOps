@@ -1,45 +1,67 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>FirmOps chat</title>
-<meta name="claude:search" content="A law firm billing and trust accounting app that runs entirely inside one chat. People type a request to open a new client or matter with a conflict check, log time, set flat or tiered discounts, draft and approve invoices, post to the general ledger, pay from trust, or reconcile, then confirm it on a card. Black and white with mint. Also called a conversational legal billing system or chat-first practice management prototype. All data is sample data.">
+<meta name="claude:search" content="A law firm billing and trust accounting app that runs inside one chat, with a navy sidebar, a skills panel and a matter panel. People type a request to draft a medical chronology with page citations, open a client or matter, log time, set discounts, draft and approve invoices, post to the ledger, pay from trust, pay vendor bills, export e-billing files or reconcile, then confirm it on a card. Navy, warm gray and gold with stamped status labels. Also called a conversational legal billing system. All data is sample data.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Lora:wght@700&display=swap">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0b0c0b);--ink:light-dark(#0b0c0b,#f2f5f3);--mint:light-dark(#b8f5d0,#123a26);--soft:light-dark(#5a605c,#a3aca6);--line:light-dark(#d9dedb,#2c312e);--card:light-dark(#fff,#141614);--bad:light-dark(#a3180f,#ff9a8f);--btn:light-dark(#0b0c0b,#b8f5d0);--btnt:light-dark(#fff,#0b0c0b)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+/* The original FirmOps palette, the same in light and dark viewers */
+:root,:root[data-theme]{color-scheme:light;--navy:#14213d;--bg:#edede7;--paper:#fff;--say:#f1efe7;--text:#5b5546;--mute:#756f62;--gold:#b08e57;--gold2:#8c6c38;--line:#e2e0d8;--green:#1f4d3d;--bad:#9b2c1f;--ink:var(--navy)}
 *{box-sizing:border-box;min-width:0}html,body{height:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
-h1,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:700;line-height:1.1;margin:0}p{margin:0}
-button,input,select,textarea{font:inherit;color:inherit}:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
-.b{min-height:44px;padding:8px 16px;border:1.5px solid var(--ink);border-radius:10px;background:none;cursor:pointer;font-weight:500;text-align:left}.b.go{background:var(--btn);color:var(--btnt);border-color:var(--btn)}.b:disabled{opacity:.45;cursor:default}
-.soft{color:var(--soft);font-size:14px}.bad{color:var(--bad)}.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+body{margin:0;background:var(--bg);color:var(--navy);font:16px/1.5 "IBM Plex Sans",system-ui,sans-serif;overflow:hidden;display:grid;grid-template-columns:250px minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+h1,h2,h3,p{margin:0}button,input,select,textarea{font:inherit;color:inherit}:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.cap{font-size:13px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+.b{min-height:44px;padding:8px 16px;border:1px solid #cfccc0;border-radius:3px;background:var(--paper);cursor:pointer;font-weight:500;text-align:left}.b:hover{border-color:var(--gold)}.b.go{background:var(--gold2);color:#fff;border-color:var(--gold2);font-weight:700}.b:disabled{opacity:.45;cursor:default}
+.soft{color:var(--mute);font-size:14px}.bad{color:var(--bad)}.num{text-align:right;font-family:"IBM Plex Mono",ui-monospace,monospace;font-weight:500;white-space:nowrap}
+.stamp{display:inline-block;font:600 13px/1 "IBM Plex Mono",ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;padding:7px 12px;border:2px solid;border-radius:2px;transform:rotate(-1.2deg);color:var(--green);background:var(--paper)}.stamp.g{color:var(--gold2);border-color:var(--gold)}.stamp.r{color:var(--bad)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style></head><body>
 <style>
-header{background:var(--mint)}header>div{max-width:860px;margin:auto;padding:14px 20px;display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between}
-h1{font-size:28px}header label{display:flex;gap:10px;align-items:center;font-size:14px}select{min-height:44px;border:1.5px solid var(--ink);border-radius:10px;background:var(--bg);padding:0 10px;font-size:16px;font-weight:500}
-#save{font-size:14px}
+aside{background:var(--navy);color:#c8cedd;padding:28px 18px 18px;display:flex;flex-direction:column;gap:26px;overflow-y:auto}
+.brand{padding:0 10px}.brand b{font:700 23px/1.2 Lora,Georgia,serif;color:#fff;display:block}.brand span{color:#8fa1c0;font-size:13px;letter-spacing:.16em;text-transform:uppercase}
+nav{display:grid;gap:4px;flex:1;align-content:start}nav button{all:unset;box-sizing:border-box;cursor:pointer;min-height:42px;padding:9px 13px;border-radius:3px}nav button:hover{background:#1e2e52}nav button.on{background:var(--bg);color:var(--navy);font-weight:600}nav button:focus-visible{outline:2px solid var(--gold)}
+aside label{display:grid;gap:6px;font-size:14px;color:#8fa1c0;padding:0 4px}#role{min-height:44px;width:100%;background:#1e2e52;color:#fff;border:1px solid #3a4b73;border-radius:3px;padding:0 4px;font-size:14px}
 </style>
-<header><div><div><h1>FirmOps</h1><span id="save">Sample law firm. Opening the ledger.</span></div><label for="role">Working as <select id="role"></select></label></div></header>
+<aside><div class="brand"><b>FirmOps</b><span>Account platform</span></div><nav id="nav" aria-label="Modules"></nav><label for="role">Working as <select id="role"></select></label></aside>
 <style>
-main{overflow-y:auto;overscroll-behavior:contain}#log{max-width:860px;margin:auto;padding:24px 20px 32px;display:grid;gap:18px}
-.me{justify-self:end;max-width:85%;background:var(--mint);padding:10px 16px;border-radius:16px 16px 4px 16px;overflow-wrap:anywhere;white-space:pre-wrap}
-.it{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}.it>p{max-width:66ch;overflow-wrap:anywhere}.sw{display:flex;gap:12px;align-items:center;color:var(--soft);font-size:14px}.sw::before,.sw::after{content:"";flex:1;border-top:1px solid var(--line)}
-.card{border:1.5px solid var(--ink);border-radius:14px;background:var(--card);overflow:hidden}.card.off{border-color:var(--line)}
-.card>*{padding:14px 18px}.card>*+*{border-top:1px solid var(--line)}.top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 20px;align-items:baseline}.top h3{font-size:21px}.top b{font:700 24px/1 "Space Grotesk",Inter,sans-serif;font-variant-numeric:tabular-nums}
+#page{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr);gap:20px;padding:22px 26px 24px}
+#hero{text-align:center;display:grid;justify-items:center;gap:6px}h1{font:700 36px/1.05 Lora,Georgia,serif;display:flex;gap:12px;align-items:center}h1 svg{width:32px;height:28px}#hero p:not(.cap){color:var(--text);max-width:62ch}
+#work{display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr) 310px;gap:22px;min-height:0}#chat{background:var(--paper);border:1px solid var(--line);display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-height:0}
+#bar{display:flex;align-items:center;gap:12px;padding:13px 18px;border-bottom:1px solid var(--line)}#bar i{flex:none;width:36px;height:36px;border-radius:50%;background:var(--navy);color:#fff;font:600 13px/36px "IBM Plex Sans",sans-serif;text-align:center}#bar div{flex:1;line-height:1.3}h2{font-size:17px;font-weight:600}#save{font-size:13px;color:var(--mute)}.pill{border-radius:99px;font-size:14px}#more{display:none}
+#main{overflow-y:auto;overscroll-behavior:contain}#log{padding:18px;display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+.me{justify-self:end;max-width:82%;background:var(--navy);color:#fff;padding:11px 16px;border-radius:2px;overflow-wrap:anywhere;white-space:pre-wrap}
+.it{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);max-width:840px}.it>p{background:var(--say);padding:12px 16px;border-radius:2px;overflow-wrap:anywhere}.sw{color:var(--mute);font-size:13px;text-align:center}
+.card{border:1px solid var(--line);border-radius:2px;background:var(--paper)}.card.off{opacity:.8}.card>*{padding:14px 18px}.card>*+*{border-top:1px solid var(--line)}
+.top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 20px;align-items:center}.top h3{font-size:18px;font-weight:600;line-height:1.3}.top>b{font:600 20px/1.1 "IBM Plex Mono",ui-monospace,monospace}.top p,.card>p{color:var(--text)}.card p.bad,.top .bad{color:var(--bad)}.top p.soft{color:var(--mute)}.stamps{display:flex;flex-wrap:wrap;gap:10px 14px}
 .act{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.st{font-size:14px;font-weight:600}
-table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px 12px 8px 0;text-align:left;vertical-align:top;border-top:1px solid var(--line)}thead th{border:0;font-size:14px;font-weight:500;color:var(--soft);padding-top:0}td:last-child,th:last-child{padding-right:0}tfoot td{font-weight:600;border-top:1.5px solid var(--ink)}td,p{overflow-wrap:anywhere}td:first-child{overflow-wrap:normal}
-.iss{margin-top:8px;display:grid;gap:8px;color:var(--bad);font-size:14px}.iss .b{color:var(--ink);justify-self:start}
-.f{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))}.f label{font-size:14px;display:grid;gap:4px}.f .w{grid-column:1/-1}.f.two{grid-template-columns:repeat(2,minmax(0,1fr))}.f label{align-content:end}.f select{width:100%;font-weight:400;border-color:var(--soft);border-radius:8px}.f input,textarea{width:100%;min-height:44px;border:1.5px solid var(--soft);border-radius:8px;background:var(--bg);padding:8px 10px;font-size:16px}textarea{resize:vertical;color:var(--ink)}
-.bar{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr) auto;gap:4px 12px;align-items:center;font-size:15px}.bar i{height:22px;background:var(--mint);border:1px solid var(--ink);border-radius:4px;display:block}
-.lnk{all:unset;cursor:pointer;text-decoration:underline;text-underline-offset:3px;padding:10px 0}.lnk:focus-visible{outline:3px solid var(--ink)}
-@media(max-width:560px){.hide{display:none}.bar{grid-template-columns:minmax(0,1fr) auto}.bar i{grid-column:1/-1;grid-row:2}.card>*{padding:12px 14px}table{font-size:14px}header>div{padding:10px 16px}#log{padding-inline:16px}h1{font-size:24px}}
+table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px 12px 8px 0;text-align:left;vertical-align:top;border-top:1px solid var(--line)}thead th,thead th.num{border:0;font:600 13px/1.5 "IBM Plex Sans",sans-serif;color:var(--mute);padding-top:0}td:last-child,th:last-child{padding-right:0}tfoot td{font-weight:600;border-top:2px solid var(--navy)}td,p{overflow-wrap:anywhere}td:first-child{overflow-wrap:normal}
+.iss{margin-top:8px;display:grid;gap:8px;color:var(--bad);font-size:14px}.iss .b{color:var(--navy);justify-self:start}
+.f{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))}.f label{font-size:14px;display:grid;gap:4px;align-content:end;color:var(--text)}.f .w{grid-column:1/-1}.f.two{grid-template-columns:repeat(2,minmax(0,1fr))}.f input,.f select,textarea{width:100%;min-height:44px;border:1px solid #a9a493;border-radius:3px;background:var(--paper);color:var(--navy);padding:8px 10px;font-size:16px}textarea{resize:vertical}
+.ck{display:flex;gap:12px;align-items:center;min-height:44px;border-top:1px solid var(--line);font-size:15px;cursor:pointer}.ck span{flex:1}.ck input{width:20px;height:20px;flex:none;accent-color:var(--navy)}.ck b{font:500 15px "IBM Plex Mono",monospace}pre{margin:0;max-height:260px;overflow:auto;font:500 13px/1.5 "IBM Plex Mono",monospace;white-space:pre}
+td.nw{white-space:nowrap}.page{white-space:pre-wrap;background:#fbfaf6;color:var(--navy);font-size:15px;line-height:1.7;overflow-wrap:anywhere}mark{background:#f3dfae;color:inherit;padding:2px 0}.steps{display:flex;flex-wrap:wrap;gap:6px 22px;margin:0;list-style:none;font-size:14px;color:var(--mute)}.steps li::before{content:"\25CB\00A0"}.steps .ok{color:var(--green);font-weight:600}.steps .ok::before{content:"\2713\00A0"}.cks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:0 20px}
+.bars{display:grid;gap:12px}.bar{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr) auto;gap:4px 12px;align-items:center;font-size:15px}.bar i{height:18px;background:var(--gold);display:block}
+.lnk{all:unset;cursor:pointer;text-decoration:underline;text-decoration-color:var(--gold);text-underline-offset:3px;padding:10px 0}.lnk:focus-visible{outline:2px solid var(--gold)}
 </style>
-<main id="main"><div id="log" role="log" aria-live="polite" aria-label="Conversation"></div></main>
+<div id="page">
+<header id="hero"><h1>FirmOps <svg viewBox="0 0 38 32" aria-hidden="true"><path d="M36 1v19H8M15 11 5 20l10 9" fill="none" stroke="#b08e57" stroke-width="4.5"/></svg></h1><p class="cap">Firm assistant</p><p>Ask the assistant to run any part of the firm. Every change is checked against the rules before it posts.</p></header>
+<div id="work"><main id="chat"><div id="bar"><i aria-hidden="true">FO</i><div><h2>Firm Assistant</h2><span id="save" role="status">Opening the ledger.</span></div><button class="b pill" id="more" aria-expanded="false">Skills</button><button class="b pill" id="fresh">+ New chat</button></div>
+<div id="main"><div id="log" role="log" aria-live="polite" aria-label="Conversation"></div></div>
 <style>
-footer{border-top:1.5px solid var(--ink);background:var(--bg)}footer>div{max-width:860px;margin:auto;padding:12px 20px 14px;display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
-#chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none}#chips .b{flex:none;font-size:14px;border-color:var(--line)}#form{display:flex;gap:10px;align-items:end}#say{flex:1;height:48px;min-height:48px;max-height:140px;border-color:var(--ink);border-radius:12px;padding:11px 14px;resize:none}#send{min-height:48px}
-@media(max-width:560px){footer>div{padding:10px 16px 12px}}
+#foot{border-top:1px solid var(--line);padding:12px 14px 14px;display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+#chips{display:flex;gap:8px;align-items:center;overflow-x:auto;scrollbar-width:none}#chips .cap{flex:none}#chips .b{flex:none;border-radius:99px;font-size:14px;border-color:var(--line);color:var(--text);min-height:40px;padding:6px 15px}
+#form{display:flex;gap:8px;align-items:center;border:1px solid #cfccc0;border-radius:30px;padding:5px 6px 5px 18px}#form:focus-within{border-color:var(--gold)}#say{flex:1;border:0;outline:0;height:44px;min-height:44px;max-height:140px;padding:10px 0;resize:none;background:none}#say::placeholder{color:#8a8478}#send{flex:none;width:46px;height:46px;border:0;border-radius:50%;background:var(--navy);display:grid;place-items:center;cursor:pointer}#send:disabled{opacity:.4}#send svg{width:20px}
+#opts{display:flex;gap:8px}#scope{min-height:44px;max-width:240px;border:1px solid var(--line);border-radius:99px;background:var(--paper);color:var(--text);padding:0 14px;font-size:15px}
 </style>
-<footer><div><div id="chips"></div><form id="form"><textarea id="say" rows="1" aria-label="Tell FirmOps what to do" placeholder="Tell FirmOps what to do"></textarea><button class="b go" id="send">Send</button></form></div></footer>
-<script src="engine.js"></script><script src="app.js"></script>
+<footer id="foot"><div id="chips"></div><form id="form"><textarea id="say" rows="1" aria-label="Tell FirmOps what to do" placeholder="Try &quot;generate invoice for Acme&quot;"></textarea><button id="send" aria-label="Send"><svg viewBox="0 0 38 32" aria-hidden="true"><path d="M36 1v19H8M15 11 5 20l10 9" fill="none" stroke="#fff" stroke-width="4.5"/></svg></button></form><div id="opts"><select id="scope" aria-label="Client"></select></div></footer></main>
+<style>
+#side{min-height:0;display:grid;gap:18px;align-content:start;overflow-y:auto}#side section{background:var(--paper);border:1px solid var(--line)}#skills h2,#skills>input{margin:16px 18px 0}#skills>input{width:calc(100% - 36px);min-height:44px;border:1px solid #cfccc0;border-radius:2px;padding:0 13px;margin-bottom:14px;font-size:16px}
+#skills details{border-top:1px solid var(--line)}summary{cursor:pointer;list-style:none;padding:12px 18px;display:flex;justify-content:space-between}summary::-webkit-details-marker{display:none}summary::after{content:"\203A";font-size:18px;line-height:1}details[open] summary::after{transform:rotate(90deg)}#skills details button{all:unset;box-sizing:border-box;display:block;width:100%;cursor:pointer;padding:10px 18px 10px 28px;min-height:42px}#skills details button:hover{background:var(--say)}#skills details button:focus-visible{outline:2px solid var(--gold);outline-offset:-2px}
+#ctx{padding:18px;color:var(--text);font-size:15px;display:grid;gap:7px}#ctx .cap{margin-top:12px}#ctx .cap:first-child{margin-top:0}#ctx .stamp{justify-self:start;margin:4px 0}#ctx .mono{font:500 16px "IBM Plex Mono",monospace;color:var(--navy)}#ctx .b{margin-top:10px;text-align:center}
+@media(max-height:820px){#hero p:not(.cap){display:none}}
+@media(max-height:700px){#hero{display:none}#page{grid-template-rows:minmax(0,1fr)}}
+@media(max-width:1120px){#work{grid-template-columns:minmax(0,1fr);position:relative}#more{display:block}#side{display:none;position:absolute;top:63px;right:0;bottom:0;width:min(330px,100%);z-index:2;background:var(--bg);border:1px solid var(--line);padding:12px}#side.open{display:grid}}
+@media(max-width:900px){body{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}#hero{display:none}#page{grid-template-rows:minmax(0,1fr);padding:0}#chat{border:0}aside{padding:10px 14px 8px;gap:8px 14px;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;overflow:visible}.brand{padding:0}.brand span{display:none}aside label{grid-template-columns:auto minmax(0,1fr);align-items:center;padding:0;justify-self:end}nav{grid-column:1/-1;grid-row:2;display:flex;overflow-x:auto;scrollbar-width:none}nav button{flex:none;padding:8px 12px}}
+@media(max-width:560px){.hide{display:none}aside label{font-size:0;gap:0}.bar{grid-template-columns:minmax(0,1fr) auto}.bar i{grid-column:1/-1;grid-row:2}.card>*{padding:12px 14px}table{font-size:14px}#log{padding:14px}#bar{padding:10px 14px;gap:8px}#bar i{display:none}.pill{padding:8px 13px}.num{font-size:13px}#foot{padding:10px 12px 12px}}
+</style>
+<div id="side"><section id="skills"><h2>Skills</h2><input id="find" type="search" placeholder="Search skills..." aria-label="Search skills"><div id="list"></div></section><section id="ctx"></section></div></div></div>
+<script src="legal.js"></script><script src="import.js"></script><script src="engine.js"></script><script src="app.js"></script>
 </body></html>
