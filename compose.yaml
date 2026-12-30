@@ -1,0 +1,25 @@
+services:
+  firmops:
+    build: .
+    restart: unless-stopped
+    environment:
+      TZ: ${TIME_ZONE:-America/New_York}
+      IDLE_MINUTES: ${IDLE_MINUTES:-30}
+      BACKUP_KEY: ${BACKUP_KEY:?Make a key with node manage.js backup-key and put it in the .env file}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-claude-sonnet-5-6}
+    volumes: [ "firmops-data:/data", "${BACKUP_FOLDER:-firmops-backups}:/backups" ]
+    read_only: true
+    cap_drop: [ ALL ]
+    security_opt: [ "no-new-privileges:true" ]
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: [ "80:80", "443:443" ]
+    command: caddy reverse-proxy --from ${DOMAIN:?Set DOMAIN in the .env file} --to firmops:8080
+    volumes: [ "web-data:/data" ]
+    depends_on: [ firmops ]
+volumes:
+  firmops-data:
+  firmops-backups:
+  web-data:
